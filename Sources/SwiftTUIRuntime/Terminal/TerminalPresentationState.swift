@@ -96,6 +96,10 @@ import Synchronization
   final class TerminalPresentationWriter: Sendable {
     private struct State: Sendable {
       var pending: TerminalPresentationFrame?
+      /// Control bytes that carry no cell content (cursor focus, out-of-band
+      /// terminal reports). Kept apart from `pending` so superseding or
+      /// discarding a content frame never drops them.
+      var supplementalOutput = ""
       var isWriting = false
       var lastCommittedSequence: UInt64 = 0
       var pendingError: TerminalHostError?
@@ -140,22 +144,17 @@ import Synchronization
       recordSupersessionIfNeeded(of: superseded)
     }
 
-    func submitSupplementalOutput(_ output: String) {
+    /// Queues control bytes behind any frame already on the writer queue.
+    /// Returns `false`, queueing nothing, while an earlier write failure is
+    /// waiting for the host to consume it.
+    @discardableResult
+    func submitSupplementalOutput(_ output: String) -> Bool {
       guard !output.isEmpty else {
-        return
+        return true
       }
 
-      startWriterIfNeeded { state in
-        if state.pending != nil {
-          state.pending?.output.append(output)
-        } else {
-          state.pending = .init(
-            sequence: nil,
-            output: output,
-            frameOrdinal: nil,
-            submittedAt: .now()
-          )
-        }
+      return startWriterIfNeeded { state in
+        state.supplementalOutput.append(output)
       }
     }
 
@@ -199,54 +198,67 @@ import Synchronization
       queue.sync {}
     }
 
+    @discardableResult
     private func startWriterIfNeeded(
       updatePendingFrame: (inout State) -> Void
-    ) {
-      let shouldStart = state.withLock { state in
+    ) -> Bool {
+      let (admitted, shouldStart) = state.withLock { state -> (Bool, Bool) in
         guard state.pendingError == nil else {
-          return false
+          return (false, false)
         }
 
         updatePendingFrame(&state)
 
         guard !state.isWriting else {
-          return false
+          return (true, false)
         }
 
         state.isWriting = true
-        return true
+        return (true, true)
       }
 
-      guard shouldStart else {
-        return
+      if shouldStart {
+        queue.async { [self] in
+          writePendingFrames()
+        }
       }
-
-      queue.async { [self] in
-        writePendingFrames()
-      }
+      return admitted
     }
 
     private func writePendingFrames() {
       while true {
-        let frame: TerminalPresentationFrame? = state.withLock { state in
-          guard let frame = state.pending else {
+        let batch: (frame: TerminalPresentationFrame, output: String)? = state.withLock { state in
+          guard state.pending != nil || !state.supplementalOutput.isEmpty else {
             state.isWriting = false
             return nil
           }
 
+          // Supplemental bytes follow the frame in the same write, so they
+          // can never land inside one of its escape sequences.
+          let frame =
+            state.pending
+            ?? TerminalPresentationFrame(
+              sequence: nil,
+              output: "",
+              frameOrdinal: nil,
+              submittedAt: .now()
+            )
+          let output = frame.output + state.supplementalOutput
           state.pending = nil
+          state.supplementalOutput = ""
           if let sequence = frame.sequence {
             state.lastCommittedSequence = sequence
           }
-          return frame
+          return (frame, output)
         }
 
-        guard let frame else {
+        guard let batch else {
           return
         }
+        let frame = batch.frame
 
         do {
-          try controller.write(frame.output, to: outputFileDescriptor)
+          try controller.write(batch.output, to: outputFileDescriptor)
           recordWriteCompletion(of: frame)
         } catch let error as TerminalHostError {
           recordWriteFailure(error)
@@ -263,6 +275,7 @@ import Synchronization
       state.withLock { state in
         superseded = state.pending
         state.pending = nil
+        state.supplementalOutput = ""
         state.isWriting = false
         state.pendingError = error
       }

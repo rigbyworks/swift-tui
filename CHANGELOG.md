@@ -8,6 +8,25 @@ may make source-breaking API adjustments. Pin with `.upToNextMinor`.
 
 ## [Unreleased]
 
+## [0.13.5-rigbyworks.3] - 2026-12-05
+
+Released from the rigbyworks fork for lazyxcode; not part of upstream SwiftTUI.
+
+### Added
+
+- `TerminalOutOfBandOutput.submit(_:)` queues control sequences that carry no
+  cell content, such as terminal status reports, on the presenting terminal
+  host's writer. They go out after the frame being written, never inside one
+  of its escape sequences, as can happen when an app writes to the terminal
+  itself while a large frame is written in several chunks. It returns `false`
+  when no host is in raw mode, so the caller can write directly.
+
+### Fixed
+
+- Keep supplemental output, such as accessibility cursor focus, when the
+  pending frame it was queued with is superseded or discarded. It now has its
+  own buffer and follows the next frame, as upstream does.
+
 ## [0.13.5-rigbyworks.2] - 2026-10-21
 
 ### Fixed

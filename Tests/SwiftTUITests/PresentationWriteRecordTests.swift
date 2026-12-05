@@ -154,6 +154,57 @@ import Testing
     }
   }
 
+  /// Supplemental output (cursor focus, out-of-band terminal reports) carries
+  /// no cell content, so dropping a content frame must never drop it, and it
+  /// must reach the terminal whole, after the frame it was queued behind.
+  struct PresentationWriterSupplementalOutputTests {
+    @Test("Supplemental output survives a superseded pending frame")
+    func supplementalOutputSurvivesSupersession() async throws {
+      let controller = GatedWriteController()
+      let writer = TerminalPresentationWriter(controller: controller, outputFileDescriptor: 1)
+
+      writer.submit(.init(sequence: 1, output: "one", frameOrdinal: 1, submittedAt: .now()))
+      await controller.gate.waitUntilBlocked()
+      writer.submit(.init(sequence: 2, output: "two", frameOrdinal: 2, submittedAt: .now()))
+      #expect(writer.submitSupplementalOutput("<osc>"))
+      writer.submit(.init(sequence: 3, output: "three", frameOrdinal: 3, submittedAt: .now()))
+
+      controller.gate.release()
+      writer.drain()
+
+      #expect(controller.writes == ["one", "three<osc>"])
+    }
+
+    @Test("Supplemental output survives a pending frame discarded before planning")
+    func supplementalOutputSurvivesReconcile() async throws {
+      let controller = GatedWriteController()
+      let writer = TerminalPresentationWriter(controller: controller, outputFileDescriptor: 1)
+
+      writer.submit(.init(sequence: 1, output: "one", frameOrdinal: 1, submittedAt: .now()))
+      await controller.gate.waitUntilBlocked()
+      writer.submit(.init(sequence: 2, output: "two", frameOrdinal: 2, submittedAt: .now()))
+      #expect(writer.submitSupplementalOutput("<osc>"))
+      _ = writer.reconcileBeforePlanning()
+
+      controller.gate.release()
+      writer.drain()
+
+      #expect(controller.writes == ["one", "<osc>"])
+      #expect(writer.lastCommittedSequence() == 1)
+    }
+
+    @Test("Supplemental output with no frame is written on its own")
+    func supplementalOutputWithoutFrame() throws {
+      let controller = GatedWriteController(gatesFirstWrite: false)
+      let writer = TerminalPresentationWriter(controller: controller, outputFileDescriptor: 1)
+
+      #expect(writer.submitSupplementalOutput("<osc>"))
+      writer.drain()
+
+      #expect(controller.writes == ["<osc>"])
+    }
+  }
+
   // MARK: - Doubles
 
   private final class RecordingPresentationWriteSink: PresentationWriteSink {
@@ -195,8 +246,6 @@ import Testing
     func windowSize(of _: Int32) throws -> CellSize { .init(width: 80, height: 24) }
 
     func cellPixelSize(of _: Int32) throws -> PixelSize? { nil }
-
-
 
     func write(_ output: String, to _: Int32) throws {
       gate.enterBlockingSection()

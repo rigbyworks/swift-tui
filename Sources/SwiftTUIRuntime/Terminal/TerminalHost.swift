@@ -214,7 +214,7 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
         inputFileDescriptor: inputFileDescriptor,
         outputFileDescriptor: outputFileDescriptor
       )
-      presentationSession.reset()
+      resetPresentationSession()
 
       var shouldRestoreOnFailure = true
       var screenOwnershipAcquired = false
@@ -224,7 +224,7 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
             TerminalScreenOwnership.release()
           }
           let restorePlan = rawModeSession.deactivate()
-          presentationSession.reset()
+          resetPresentationSession()
           if restorePlan.colorSchemeReportsEnabled {
             try? writeSynchronously(TerminalHostEscapeSequences.disableColorSchemeReports)
           }
@@ -279,6 +279,9 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
       if resumesSession {
         try write(TerminalHostEscapeSequences.colorSchemeQuery)
       }
+      // Route out-of-band output through the writer from the moment raw mode
+      // is up, before the first frame creates the writer on demand.
+      _ = presentationWriterIfNeeded()
       shouldRestoreOnFailure = false
     }
 
@@ -296,7 +299,7 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
 
       let presentationWriter = presentationSession.writer
       let restorePlan = rawModeSession.deactivate()
-      presentationSession.reset()
+      resetPresentationSession()
 
       var snapshotToRestore = restorePlan.savedSnapshot
       defer {
@@ -582,7 +585,19 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
         writeSink: ProfilingRegistry.shared.presentationWriteSink
       )
       presentationSession.writer = presentationWriter
+      if rawModeSession.isEnabled {
+        TerminalOutOfBandOutput.register(presentationWriter)
+      }
       return presentationWriter
+    }
+
+    /// Drops the retained presentation state and stops routing
+    /// ``TerminalOutOfBandOutput`` to this session's writer.
+    private func resetPresentationSession() {
+      if let presentationWriter = presentationSession.writer {
+        TerminalOutOfBandOutput.unregister(presentationWriter)
+      }
+      presentationSession.reset()
     }
 
     private func writeSynchronously(
