@@ -9,6 +9,31 @@ require 1.0.0. See [COMPATIBILITY.md](docs/COMPATIBILITY.md).
 
 ## [Unreleased]
 
+## [0.27.0-rigbyworks.1] - 2026-12-06
+
+Released from the rigbyworks fork for lazyxcode; not part of upstream SwiftTUI.
+It carries the 0.13.5-rigbyworks.3 changes forward onto 0.27.0.
+
+### Added
+
+- Follow the terminal's light/dark changes while the app runs. Raw mode turns
+  on colour-scheme reports (DEC mode 2031) after every startup probe, and the
+  shared restore plan turns them off on normal exit, a failed entry, process
+  exit and the crash-signal reset. Each `CSI ? 997 ; 1|2 n` report re-asks for
+  OSC 10, 11 and 4, then rebuilds the synthesized theme and redraws when the
+  colours changed. Replies arrive through the live input parser and never
+  reach the app as key presses. Reports close together share one re-probe,
+  and the late replies of a timed-out re-probe never fill the next one. When
+  raw mode returns after a terminal handoff, the host asks for the scheme
+  (`CSI ? 996 n`) so a change while reports were off still updates the
+  colours.
+- `TerminalOutOfBandOutput.submit(_:)` queues control sequences that carry no
+  cell content, such as terminal status reports, on the presenting terminal
+  host's writer. They go out after the frame being written, never inside one
+  of its escape sequences, as can happen when an app writes to the terminal
+  itself while a large frame is written in several chunks. It returns `false`
+  when no host is in raw mode, so the caller can write directly.
+
 ## [0.27.0] - 2026-12-03
 
 ### Added

@@ -264,7 +264,10 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
         inputFileDescriptor: inputFileDescriptor,
         outputFileDescriptor: outputFileDescriptor
       )
-      presentationSession.reset()
+      resetPresentationSession()
+      // Colours probed by an earlier session mean this entry resumes one, for
+      // example after a terminal handoff.
+      let resumesSession = capabilityProbe.hasProbedAppearance
 
       var shouldRestoreOnFailure = true
       defer {
@@ -274,7 +277,7 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
             rawModeSession.ownsScreen = false
           }
           let restorePlan = rawModeSession.restorePlan
-          presentationSession.reset()
+          resetPresentationSession()
           var restoredOutput = false
           do {
             try controller.write(
@@ -339,6 +342,24 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
         )
         try write(TerminalHostEscapeSequences.pushKittyKeyboardEnhancements)
       }
+      // Last, after every probe above has finished reading the input, so a
+      // scheme report can only ever reach the live reader. The flag goes up
+      // before the write so a failed or partial write is still undone.
+      rawModeSession.colorSchemeReportsEnabled = true
+      rawModeSession.refreshProcessExitCleanupRegistration(
+        inputFileDescriptor: inputFileDescriptor,
+        outputFileDescriptor: outputFileDescriptor
+      )
+      try write(TerminalHostEscapeSequences.enableColorSchemeReports)
+      // The colours were probed in an earlier session, and reports were off
+      // in between, for example while a handoff owned the terminal. Ask for
+      // the scheme so a change in that gap still prompts a re-probe.
+      if resumesSession {
+        try write(TerminalHostEscapeSequences.colorSchemeQuery)
+      }
+      // Route out-of-band output through the writer from the moment raw mode
+      // is up, before the first frame creates the writer on demand.
+      _ = presentationWriterIfNeeded()
       shouldRestoreOnFailure = false
     }
 
@@ -348,7 +369,7 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
       }
       let presentationWriter = presentationSession.writer
       let restorePlan = rawModeSession.restorePlan
-      presentationSession.reset()
+      resetPresentationSession()
       // A single deadline covers the active frame, pending frame, and reset
       // bytes. No writer survives this call to emit into the restored shell.
       let deadline = ContinuousClock.now + .milliseconds(250)
@@ -626,7 +647,59 @@ public enum TerminalHostError: Error, Equatable, Sendable, CustomStringConvertib
         writeSink: ProfilingRegistry.shared.presentationWriteSink
       )
       presentationSession.writer = presentationWriter
+      if rawModeSession.isEnabled {
+        TerminalOutOfBandOutput.registry.register(presentationWriter)
+      }
       return presentationWriter
+    }
+
+    /// Asks the terminal for its colours again once the run loop owns the
+    /// input. Unlike the startup probe this only writes: the replies reach
+    /// the live reader, whose parser hands them back as reports for
+    /// ``applyAppearanceReplies(_:)``. Terminals answer in order, so the
+    /// trailing device attributes reply marks the end of the batch.
+    /// Returns `false`, writing nothing, outside raw mode.
+    package func requestAppearanceRefresh() throws -> Bool {
+      guard rawModeSession.isEnabled else {
+        return false
+      }
+      // Queries leave the screen as it is, so the presented frame stays valid.
+      try writeControl(
+        TerminalAppearanceQuery.probed.map(\.request).joined()
+          + TerminalHostEscapeSequences.primaryDeviceAttributesQuery
+      )
+      return true
+    }
+
+    /// Folds colour-query replies into the appearance. Returns whether the
+    /// appearance changed.
+    package func applyAppearanceReplies(
+      _ replies: [TerminalAppearanceQuery: Color]
+    ) -> Bool {
+      guard !replies.isEmpty else {
+        return false
+      }
+      let refreshed = appearance.applying(replies)
+      guard refreshed != appearance else {
+        return false
+      }
+      appearance = refreshed
+      return true
+    }
+
+    /// The writer frames and ``TerminalOutOfBandOutput`` go through, once
+    /// created.
+    var presentationWriter: TerminalPresentationWriter? {
+      presentationSession.writer
+    }
+
+    /// Drops the retained presentation state and stops routing
+    /// ``TerminalOutOfBandOutput`` to this session's writer.
+    private func resetPresentationSession() {
+      if let presentationWriter = presentationSession.writer {
+        TerminalOutOfBandOutput.registry.unregister(presentationWriter)
+      }
+      presentationSession.reset()
     }
 
     private func writeSynchronously(

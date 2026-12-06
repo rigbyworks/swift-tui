@@ -145,12 +145,16 @@ import Synchronization
       recordSupersessionIfNeeded(of: admitted ? superseded : frame)
     }
 
-    func submitSupplementalOutput(_ output: String) {
+    /// Queues control bytes behind any frame already on the writer queue.
+    /// Returns `false`, queueing nothing, while an earlier write failure is
+    /// waiting for the host to consume it.
+    @discardableResult
+    func submitSupplementalOutput(_ output: String) -> Bool {
       guard !output.isEmpty else {
-        return
+        return true
       }
 
-      startWriterIfNeeded { state in
+      return startWriterIfNeeded { state in
         state.supplementalOutput.append(output)
       }
     }

@@ -16,6 +16,7 @@ public final class InputReader: InputReading, TerminalInputReading,
   private let controlHandler: @Sendable (TerminalControlMessage) -> Void
   private let controlChannelEnabled: Bool
   private let probeInput = Mutex<[UInt8]>([])
+  private let reportHandler = TerminalInputReportHandler()
 
   private func takeProbeInput() -> [UInt8] {
     probeInput.withLock { bytes in
@@ -148,6 +149,15 @@ public final class InputReader: InputReading, TerminalInputReading,
     #endif
   }
 
+  /// Receives the terminal reports the parser pulls out of the input (see
+  /// ``TerminalInputReport``), on the reader's read task, in arrival order.
+  /// `nil` drops them.
+  package func setTerminalReportHandler(
+    _ handler: (@Sendable ([TerminalInputReport]) -> Void)?
+  ) {
+    reportHandler.handler.withLock { $0 = handler }
+  }
+
   package func updateInputCapabilities(
     _ capabilities: ResolvedTerminalInputCapabilities
   ) {
@@ -190,6 +200,7 @@ extension InputReader {
       let pollGate = self.pollGate
       let fileDescriptor = self.fileDescriptor
       let controlHandler = self.controlHandler
+      let reportHandler = self.reportHandler
       let controlChannelEnabled = self.controlChannelEnabled
       let mouseCoordinateMode = self.mouseCoordinateMode.withLock { $0 }
 
@@ -240,6 +251,7 @@ extension InputReader {
           case .bytes(let chunk):
             backoff.recordInput()
             let decoded = decoder.decode(chunk)
+            reportHandler.deliver(decoded.reports)
 
             for message in decoded.controlMessages {
               flushPendingMouseEvents()
@@ -287,6 +299,7 @@ extension InputReader {
       let pollGate = self.pollGate
       let fileDescriptor = self.fileDescriptor
       let controlHandler = self.controlHandler
+      let reportHandler = self.reportHandler
       let controlChannelEnabled = self.controlChannelEnabled
       let mouseCoordinateMode = self.mouseCoordinateMode.withLock { $0 }
 
@@ -323,6 +336,7 @@ extension InputReader {
           case .bytes(let chunk):
             backoff.recordInput()
             let decoded = decoder.decode(chunk)
+            reportHandler.deliver(decoded.reports)
 
             for message in decoded.controlMessages {
               controlHandler(message)
@@ -358,6 +372,7 @@ extension InputReader {
       let controller = self.windowsController
       let fileDescriptor = self.fileDescriptor
       let controlHandler = self.controlHandler
+      let reportHandler = self.reportHandler
       let controlChannelEnabled = self.controlChannelEnabled
       let mouseCoordinateMode = self.mouseCoordinateMode.withLock { $0 }
 
@@ -409,6 +424,7 @@ extension InputReader {
           case .bytes(let chunk):
             backoff.recordInput()
             let decoded = decoder.decode(chunk)
+            reportHandler.deliver(decoded.reports)
 
             for message in decoded.controlMessages {
               flushPendingMouseEvents()
@@ -455,6 +471,7 @@ extension InputReader {
       let controller = self.windowsController
       let fileDescriptor = self.fileDescriptor
       let controlHandler = self.controlHandler
+      let reportHandler = self.reportHandler
       let controlChannelEnabled = self.controlChannelEnabled
       let mouseCoordinateMode = self.mouseCoordinateMode.withLock { $0 }
 
@@ -492,6 +509,7 @@ extension InputReader {
           case .bytes(let chunk):
             backoff.recordInput()
             let decoded = decoder.decode(chunk)
+            reportHandler.deliver(decoded.reports)
 
             for message in decoded.controlMessages {
               controlHandler(message)
@@ -535,6 +553,7 @@ extension InputReader {
         let automaticEscapeFlush = self.automaticEscapeFlush.withLock { $0 }
         let fileDescriptor = self.fileDescriptor
         let controlHandler = self.controlHandler
+        let reportHandler = self.reportHandler
         let controlChannelEnabled = self.controlChannelEnabled
         let mouseCoordinateMode = self.mouseCoordinateMode.withLock { $0 }
         let queue = DispatchQueue(label: "InputReader.\(fileDescriptor)")
@@ -628,6 +647,7 @@ extension InputReader {
         let consumeInput = { (bytes: [UInt8]) in
           if !bytes.isEmpty {
             let decoded = decoder.decode(bytes)
+            reportHandler.deliver(decoded.reports)
             for message in decoded.controlMessages {
               flushPendingMouseEvents()
               controlHandler(message)
@@ -695,6 +715,7 @@ extension InputReader {
         let automaticEscapeFlush = self.automaticEscapeFlush.withLock { $0 }
         let fileDescriptor = self.fileDescriptor
         let controlHandler = self.controlHandler
+        let reportHandler = self.reportHandler
         let controlChannelEnabled = self.controlChannelEnabled
         let mouseCoordinateMode = self.mouseCoordinateMode.withLock { $0 }
         let queue = DispatchQueue(label: "InputReader.\(fileDescriptor)")
@@ -742,6 +763,7 @@ extension InputReader {
         let consumeInput = { (bytes: [UInt8]) in
           if !bytes.isEmpty {
             let decoded = decoder.decode(bytes)
+            reportHandler.deliver(decoded.reports)
             for message in decoded.controlMessages {
               controlHandler(message)
             }
@@ -859,5 +881,17 @@ extension InputReader: TerminalInputHandoffSuspending {
       }
       return try await body()
     #endif
+  }
+}
+
+/// Holds the report callback so each stream's read loop can capture it.
+private final class TerminalInputReportHandler: Sendable {
+  let handler = Mutex<(@Sendable ([TerminalInputReport]) -> Void)?>(nil)
+
+  func deliver(_ reports: [TerminalInputReport]) {
+    guard !reports.isEmpty, let handler = handler.withLock({ $0 }) else {
+      return
+    }
+    handler(reports)
   }
 }
