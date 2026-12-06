@@ -18,6 +18,7 @@ import SwiftTUICore
     var mouseCoordinateMode: MouseCoordinateMode
     var pointerHoverEnabled: Bool
     var kittyKeyboardPushed: Bool
+    var colorSchemeReportsEnabled = false
 
     var resetOutput: String {
       readerMode
@@ -25,7 +26,8 @@ import SwiftTUICore
           + TerminalHostEscapeSequences.showCursor + TerminalHostEscapeSequences.resetStyle
         : TerminalHostEscapeSequences.processExitReset(
           mouseCoordinateMode: mouseCoordinateMode,
-          hoverEnabled: pointerHoverEnabled, kittyKeyboardPushed: kittyKeyboardPushed)
+          hoverEnabled: pointerHoverEnabled, kittyKeyboardPushed: kittyKeyboardPushed,
+          colorSchemeReportsEnabled: colorSchemeReportsEnabled)
     }
   }
 
@@ -47,6 +49,7 @@ import SwiftTUICore
     var mouseCoordinateMode = MouseCoordinateMode.cells
     var pointerHoverEnabled = false
     var kittyKeyboardPushed = false
+    var colorSchemeReportsEnabled = false
 
     mutating func activate(
       snapshot: TerminalModeSnapshot,
@@ -100,7 +103,8 @@ import SwiftTUICore
         savedSnapshot: savedSnapshot,
         mouseCoordinateMode: mouseCoordinateMode,
         pointerHoverEnabled: pointerHoverEnabled,
-        kittyKeyboardPushed: kittyKeyboardPushed
+        kittyKeyboardPushed: kittyKeyboardPushed,
+        colorSchemeReportsEnabled: colorSchemeReportsEnabled
       )
     }
 
@@ -139,6 +143,7 @@ import SwiftTUICore
       mouseCoordinateMode = .cells
       // Hover is requested configuration, like readerMode, not active state.
       kittyKeyboardPushed = false
+      colorSchemeReportsEnabled = false
     }
 
   }

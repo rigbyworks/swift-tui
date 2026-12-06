@@ -211,6 +211,11 @@ public final class RunLoop<State: Equatable & Sendable, Content: View>:
   /// and the latency columns stay empty.
   package let schedulerIntentTally: (any IntentRequestTallying)?
   package var previousPresentedRasterSurface: RasterSurface?
+  #if !canImport(WASILibc)
+    /// Follows colour-scheme reports for the running session. See
+    /// `startTerminalAppearanceRefresh()`.
+    var terminalAppearanceRefresher: TerminalAppearanceRefresher?
+  #endif
   /// The instant the previous acquisition animated to. `deriveFrameInstant`
   /// clamps each new frame instant to be no earlier than this, so animation
   /// time never runs backwards whatever clock closure a driver installs; the
@@ -530,6 +535,7 @@ public final class RunLoop<State: Equatable & Sendable, Content: View>:
       isSessionActive = false
       hasPendingProgrammaticTermination = false
       lifecycleCoordinator.shutdown()
+      stopTerminalAppearanceRefresh()
       deactivateTerminalHandoffSession()
       if enteredRawTerminalMode {
         try? terminalCommandSurface?.disableRawMode()
@@ -542,6 +548,7 @@ public final class RunLoop<State: Equatable & Sendable, Content: View>:
       if terminalCommandSurface != nil {
         activateTerminalHandoffSession()
       }
+      startTerminalAppearanceRefresh()
     }
 
     #if os(Android)
